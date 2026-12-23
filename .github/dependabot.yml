@@ -1,14 +1,31 @@
 version: 2
 updates:
-  # Maintain dependencies for npm
+  # The three build tools. Electron comes on its own: a new major version
+  # needs a look at its breaking changes and a full test run.
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 10
+    # A version is proposed a week after it came out: most packages that were
+    # published with something bad in them are taken down within days.
+    # (Security updates do not wait.)
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      build-tools:
+        patterns:
+          - "electron-builder"
+          - "c8"
 
-  # Maintain dependencies for GitHub Actions
+  # The workflows pin every action to a commit; this keeps the pins current.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "daily"
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns:
+          - "*"
