@@ -22,8 +22,7 @@ const MARGIN = 20;
 // getBounds() can be a pixel off what was set on a scaled display.
 const PIXEL = 1;
 const POLL_MS = 100;
-// The page decides about its scrollbar a moment after the last change
-// (SCROLL_SETTLE_MS in renderer.js); a look that judges it comes after that.
+// A window that has the right height must also keep it this long.
 const SETTLE_MS = 400;
 // The page tolerates a window this much shorter than its content (renderer.js).
 const SCROLL_SLACK_PX = 2;
@@ -211,10 +210,14 @@ async function shot(win, name) {
     process.stderr.write(`no picture for ${name}\n`);
 }
 
-// The window once it has taken the height of the page content, and kept it.
+// The window once it has taken the height of the page content, the page has
+// been given that height, and both have kept it. (The page learns its height
+// late: up to 2.4 seconds were seen on Linux without a graphics card, for the
+// first change after the start.)
 async function fitted(win, also = () => true) {
     const read = async () => ({ bounds: win.getBounds(), page: await look(win) });
-    const fits = ({ bounds, page }) => close(bounds.height, Math.min(page.contentHeight, roomOf(bounds))) && also(page);
+    const fits = ({ bounds, page }) => close(bounds.height, Math.min(page.contentHeight, roomOf(bounds)))
+        && Math.abs(page.viewport - bounds.height) <= SCROLL_SLACK_PX && also(page);
     await waitUntil('the window to take the height of its content', read, fits);
     await sleep(SETTLE_MS);
     const seen = await waitUntil('the window to keep the height of its content', read, fits);
@@ -227,10 +230,11 @@ async function fitted(win, also = () => true) {
 // window can get.
 function assertTidy({ bounds, page }) {
     const room = roomOf(bounds);
+    const sizes = `${page.contentHeight} px of content, ${page.viewport} px of page, window ${JSON.stringify(bounds)}, room for ${room} px`;
     assert.deepStrictEqual(page.squeezed, [], 'a row is too short for its text, which spills over the next row');
     if (page.contentHeight <= room) {
-        assert.strictEqual(page.scrolls, false, `the page scrolls although its content fits (${JSON.stringify(bounds)})`);
-        assert.strictEqual(page.scrollbar, false, `a scrollbar is shown although the content fits (${JSON.stringify(bounds)})`);
+        assert.strictEqual(page.scrolls, false, `the page scrolls although its content fits (${sizes})`);
+        assert.strictEqual(page.scrollbar, false, `a scrollbar is shown although the content fits (${sizes})`);
     } else if (page.contentHeight > room + SCROLL_SLACK_PX + PIXEL) {
         assert.strictEqual(page.scrolls, true, `${page.contentHeight} px of content in ${room} px, and no way to tell that it scrolls`);
     }

@@ -58,7 +58,6 @@ function createElement(document, tag, attributes, text) {
         placeholder: attributes.placeholder || '',
         title: attributes.title || '',
         scrollHeight: 0,
-        clientHeight: 0,
         dataset: datasetOf(attributes),
         classList: createClassList(attributes.class || ''),
         getAttribute: (name) => (attributeMap.has(name) ? attributeMap.get(name) : null),
@@ -109,7 +108,8 @@ function createDocument(html) {
  * @returns {{ document: object, window: object, timers: Array<{callback: Function, delay: number}>,
  *             observers: Array<{callback: Function, target: object}>, start: () => Promise<void> }}
  *   `start()` fires DOMContentLoaded and waits for the page to finish loading its state;
- *   `window.dispatch(type)` fires a window event such as 'resize'.
+ *   `window.dispatch(type)` fires a window event such as 'resize';
+ *   `window.screen.availHeight` is the height a window can have on this screen.
  */
 function loadRenderer(api) {
     const document = createDocument(fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'));
@@ -122,6 +122,7 @@ function loadRenderer(api) {
     const windowListeners = {};
     const window = {
         api,
+        screen: { availHeight: 1040 },
         addEventListener(type, listener) {
             windowListeners[type] = [...(windowListeners[type] || []), listener];
         },

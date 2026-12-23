@@ -12,9 +12,7 @@ const WALLET = '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa';
 const NOW = 1700000000000;
 const BASE_HEIGHT = 195;
 const PANEL_HEIGHT = 497;
-// How long the page waits for the window to follow its content before it
-// decides that the content is taller than the screen.
-const SCROLL_SETTLE_MS = 250;
+
 // How long "Saved" stays on the button before the settings close.
 const SAVED_FEEDBACK_MS = 900;
 
@@ -74,13 +72,9 @@ async function openPage({ config = { ...DEFAULT_CONFIG, walletAddress: WALLET },
         return element;
     };
     // Stand-in for layout: the content is taller while the settings are open.
-    // `layout.viewport` is the height of the window; null means that the window
-    // has taken the height of its content, as it does on a big enough screen.
-    const layout = { viewport: null, extra: 0 };
-    const contentHeight = () => BASE_HEIGHT + layout.extra + (el('settings-panel').hidden ? 0 : PANEL_HEIGHT);
-    Object.defineProperty(el('container'), 'scrollHeight', { get: contentHeight });
-    Object.defineProperty(el('container'), 'clientHeight', {
-        get: () => (layout.viewport === null ? contentHeight() : Math.min(layout.viewport, contentHeight())),
+    const layout = { extra: 0 };
+    Object.defineProperty(el('container'), 'scrollHeight', {
+        get: () => BASE_HEIGHT + layout.extra + (el('settings-panel').hidden ? 0 : PANEL_HEIGHT),
     });
     await page.start();
     return {
@@ -485,45 +479,45 @@ async function testSmallControls() {
     assert.strictEqual(page.named('resize').length, before);
 }
 
-// The window follows its content a moment late. A scrollbar that came up in
-// that moment would make the text jump every time the settings are opened.
+// The window follows its content late: a moment, or seconds on a computer
+// without a graphics card. A scrollbar that came up meanwhile would make the
+// text jump, so the bar depends on the screen and never on the time.
 async function testAScrollbarOnlyForContentTallerThanTheScreen() {
     const page = await openPage();
     const { el, layout } = page;
     const scrolls = () => el('container').classList.contains('scrolls');
-    assert.strictEqual(page.elapse(SCROLL_SETTLE_MS), 1);
     assert.strictEqual(scrolls(), false);
 
-    // The settings open: for a moment the window is still as short as before.
-    layout.viewport = BASE_HEIGHT;
+    // The screen has room for the open settings.
+    page.window.screen.availHeight = BASE_HEIGHT + PANEL_HEIGHT;
     await el('settings-btn').dispatch('click');
-    assert.strictEqual(scrolls(), false, 'no scrollbar while the window is catching up');
-    layout.viewport = BASE_HEIGHT + PANEL_HEIGHT;
-    page.window.dispatch('resize');
-    page.observers[0].callback();
-    assert.strictEqual(page.elapse(SCROLL_SETTLE_MS), 1, 'one check after the last change, not one per change');
-    assert.strictEqual(scrolls(), false, 'the window has room for all of it');
-    await el('settings-btn').dispatch('click');
-    page.elapse(SCROLL_SETTLE_MS);
+    assert.strictEqual(scrolls(), false, 'the window will follow');
+    assert.deepStrictEqual(page.timers, [], 'and however long that takes, no bar comes up');
 
-    // A small screen: the window stops at 400 px, the content does not.
-    layout.viewport = 400;
-    await el('settings-btn').dispatch('click');
-    assert.strictEqual(scrolls(), false);
+    // A display that changes gives the window another height. The page is told
+    // by a resize event, without any change of its own content.
+    page.window.screen.availHeight = 400;
     page.window.dispatch('resize');
-    assert.strictEqual(page.elapse(SCROLL_SETTLE_MS), 1);
     assert.strictEqual(scrolls(), true, 'the rest is reached by scrolling, and the bar says so');
+    page.window.screen.availHeight = 1040;
+    page.window.dispatch('resize');
+    assert.strictEqual(scrolls(), false, 'there is room again');
     await el('settings-btn').dispatch('click');
-    page.elapse(SCROLL_SETTLE_MS);
-    assert.strictEqual(scrolls(), false, 'gone again once everything fits');
 
-    // Screen pixels are whole: a window up to two pixels short still counts as fitting.
-    for (const [short, expected] of [[1, false], [2, false], [3, true]]) {
-        layout.viewport = BASE_HEIGHT;
-        layout.extra = short;
-        page.window.dispatch('resize');
-        page.elapse(SCROLL_SETTLE_MS);
-        assert.strictEqual(scrolls(), expected, `${short} px short`);
+    // On a small screen the bar comes and goes with the settings.
+    page.window.screen.availHeight = 400;
+    await el('settings-btn').dispatch('click');
+    assert.strictEqual(scrolls(), true);
+    await el('settings-btn').dispatch('click');
+    assert.strictEqual(scrolls(), false, 'gone once everything fits');
+
+    // Text that wraps onto one more line is content that grows, too. Screen
+    // pixels are whole: two pixels too many still count as fitting.
+    for (const [excess, expected] of [[0, false], [2, false], [3, true]]) {
+        page.window.screen.availHeight = BASE_HEIGHT;
+        layout.extra = excess;
+        page.observers[0].callback();
+        assert.strictEqual(scrolls(), expected, `${excess} px taller than the screen`);
     }
 }
 

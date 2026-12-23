@@ -46,10 +46,10 @@ body {
        spare pixels keep that from switching on a scrollbar; body clips them. */
     max-height: calc(100vh + 2px);
     overflow-y: auto;
-    /* Scrolling always works, but the bar is drawn only while the content
-       really is taller than the screen (renderer.js sets .scrolls). The
-       window follows its content a moment late; a bar that came up for that
-       moment would make the text jump. */
+    /* Scrolling always works, but the bar is drawn only while the content is
+       taller than the screen (renderer.js sets .scrolls). The window follows
+       its content late; a bar that came up meanwhile would make the text
+       jump. */
     scrollbar-width: none;
     scrollbar-color: #555 transparent;
 }

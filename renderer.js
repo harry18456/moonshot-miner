@@ -31,9 +31,6 @@ const quitBtn = byId('quit-btn');
 const versionText = byId('app-version');
 
 const SAVED_FEEDBACK_MS = 900;
-// The window follows its content a moment late. Content that still does not
-// fit after this time is taller than the screen.
-const SCROLL_SETTLE_MS = 250;
 // Screen pixels are whole, so a window can be a little short of its content
 // without anything being cut off (styles.css keeps the same spare pixels).
 const SCROLL_SLACK_PX = 2;
@@ -45,7 +42,6 @@ let isRunning = false;
 // Time stamp of the wallet problem the settings panel was last opened for.
 let shownWalletErrorAt = 0;
 let lastReportedHeight = 0;
-let scrollbarTimer = null;
 let saving = false;
 
 function text(key, fallback = '') {
@@ -72,21 +68,15 @@ function describe(error) {
 
 // Shows the scrollbar only while the content is taller than the window can
 // get. Scrolling itself always works; this is about the visible bar.
+// The screen decides, not the window: right after the content grows, the
+// window is still too short (for seconds, on a computer without a graphics
+// card), and a bar that came up meanwhile would make the text jump.
 function updateScrollbar() {
-    scrollbarTimer = null;
-    container.classList.toggle('scrolls', container.scrollHeight - container.clientHeight > SCROLL_SLACK_PX);
-}
-
-// Decided once things have settled: right after the content grows, the window
-// is still too short, and a bar that came up for that moment would make the
-// text jump.
-function scheduleScrollbarCheck() {
-    if (scrollbarTimer) clearTimeout(scrollbarTimer);
-    scrollbarTimer = setTimeout(updateScrollbar, SCROLL_SETTLE_MS);
+    container.classList.toggle('scrolls', container.scrollHeight - window.screen.availHeight > SCROLL_SLACK_PX);
 }
 
 function reportSize() {
-    scheduleScrollbarCheck();
+    updateScrollbar();
     const height = Math.ceil(container.scrollHeight);
     if (!height || height === lastReportedHeight) return;
     lastReportedHeight = height;
@@ -308,7 +298,7 @@ document.addEventListener('keydown', (event) => {
 });
 
 window.api.onView(applyView);
-window.addEventListener('resize', scheduleScrollbarCheck);
+window.addEventListener('resize', updateScrollbar);
 
 document.addEventListener('DOMContentLoaded', async () => {
     try {
