@@ -70,7 +70,7 @@ function describe(error) {
 // get. Scrolling itself always works; this is about the visible bar.
 // The screen decides, not the window: right after the content grows, the
 // window is still too short (for seconds, on a computer without a graphics
-// card), and a bar that came up meanwhile would make the text jump.
+// card), and a bar that came up meanwhile would flash.
 function updateScrollbar() {
     container.classList.toggle('scrolls', container.scrollHeight - window.screen.availHeight > SCROLL_SLACK_PX);
 }

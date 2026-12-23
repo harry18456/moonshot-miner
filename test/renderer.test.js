@@ -480,8 +480,8 @@ async function testSmallControls() {
 }
 
 // The window follows its content late: a moment, or seconds on a computer
-// without a graphics card. A scrollbar that came up meanwhile would make the
-// text jump, so the bar depends on the screen and never on the time.
+// without a graphics card. A scrollbar that came up meanwhile would flash, so
+// the bar depends on the screen and never on the time.
 async function testAScrollbarOnlyForContentTallerThanTheScreen() {
     const page = await openPage();
     const { el, layout } = page;

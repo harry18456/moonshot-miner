@@ -35,6 +35,12 @@ const TYPO = `${WALLET.slice(0, -1)}${WALLET.endsWith('b') ? 'c' : 'b'}`;
 const steps = [];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// The work area at the moment the app chose its corner. It can change right
+// after that: on macOS the Dock shrinks a little to make room for the icon of
+// the app that has just started.
+let areaAtStart = null;
+app.once('browser-window-created', () => { areaAtStart = screen.getPrimaryDisplay().workArea; });
+
 // The test must not take the keyboard away from whoever is using this computer.
 BrowserWindow.prototype.show = function show() {
     this.showInactive();
@@ -90,8 +96,8 @@ function snapshot() {
         contentHeight: Math.ceil(element('container').scrollHeight),
         // What the page decided: is the content taller than the window can get?
         scrolls: element('container').classList.contains('scrolls'),
-        // A scrollbar takes width away from the content (not on macOS, where it floats).
         scrollbar: element('container').offsetWidth > element('container').clientWidth,
+        textWidth: element('detail').clientWidth,
         // Rows whose text spills out of their box, over the row below.
         squeezed: [...element('container').children]
             .filter((row) => !row.hidden && row.scrollHeight > row.clientHeight + 1)
@@ -269,11 +275,11 @@ async function scenario(win) {
     await step('the window appears in the corner, as tall as its content', async () => {
         await waitUntil('the window to appear', () => win.isVisible(), Boolean);
         const { bounds, page } = await fitted(win);
-        const area = workAreaOf(bounds);
         assert.ok(close(bounds.width, WINDOW_WIDTH), `the window is ${bounds.width} px wide`);
-        assertInside(bounds, area);
-        assert.ok(close(area.x + area.width - (bounds.x + bounds.width), MARGIN), `right margin: ${JSON.stringify({ bounds, area })}`);
-        assert.ok(close(area.y + area.height - (bounds.y + bounds.height), MARGIN), `bottom margin: ${JSON.stringify({ bounds, area })}`);
+        assertInside(bounds, workAreaOf(bounds));
+        const corner = { x: areaAtStart.x + areaAtStart.width - MARGIN, y: areaAtStart.y + areaAtStart.height - MARGIN };
+        assert.ok(close(bounds.x + bounds.width, corner.x) && close(bounds.y + bounds.height, corner.y),
+            `not in the corner: ${JSON.stringify({ bounds, corner, areaAtStart, areaNow: workAreaOf(bounds) })}`);
         home = bounds;
         lang = page.lang;
         t = createTranslator(lang);
@@ -420,14 +426,16 @@ async function scenario(win) {
         const tall = await fitted(win, (seen) => seen.contentHeight > area.height && seen.scrolls);
         assert.ok(close(tall.bounds.height, room), `the window is ${tall.bounds.height} px tall where ${room} px is the most (a ${area.height} px screen)`);
         assertInside(tall.bounds, area);
-        // Where scrollbars take room (not on macOS), the bar is there to be seen.
-        if (process.platform !== 'darwin') assert.strictEqual(tall.page.scrollbar, true, 'the content scrolls, but no bar shows it');
+        assert.strictEqual(tall.page.scrollbar, true, 'the content scrolls, but no bar shows it');
+        assert.ok(close(tall.page.textWidth, before.page.textWidth),
+            `the bar makes the text jump: ${before.page.textWidth} px wide without it, ${tall.page.textWidth} px with it`);
         const end = await inPage(win, scrollToEnd);
         assert.ok(end.scrolled > 0, 'the content did not scroll');
         assert.ok(end.saveBottom <= end.viewport, `after scrolling, the Save button ends at ${end.saveBottom} px in a ${end.viewport} px window`);
         await shot(win, '9-taller-than-the-screen');
         await inPage(win, unstretch);
-        const after = await fitted(win, (seen) => seen.settingsOpen && !seen.scrolls);
+        // As before: on a low screen the settings alone are too tall, and the bar stays.
+        const after = await fitted(win, (seen) => seen.settingsOpen && seen.scrolls === before.page.scrolls);
         assert.ok(close(after.bounds.height, before.bounds.height), `it was ${before.bounds.height} px tall and is now ${after.bounds.height} px`);
         await inPage(win, click, 'settings-btn');
         await fitted(win, (seen) => !seen.settingsOpen);

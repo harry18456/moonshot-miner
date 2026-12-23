@@ -46,16 +46,28 @@ body {
        spare pixels keep that from switching on a scrollbar; body clips them. */
     max-height: calc(100vh + 2px);
     overflow-y: auto;
-    /* Scrolling always works, but the bar is drawn only while the content is
-       taller than the screen (renderer.js sets .scrolls). The window follows
-       its content late; a bar that came up meanwhile would make the text
-       jump. */
-    scrollbar-width: none;
-    scrollbar-color: #555 transparent;
 }
 
+/* Scrolling always works, but the bar is drawn only while the content is
+   taller than the screen (renderer.js sets .scrolls). The window follows its
+   content late; a bar that came up meanwhile would flash. */
+.container::-webkit-scrollbar {
+    width: 0;
+}
+
+/* The bar takes half of the padding on its side, so the text keeps its width
+   and does not wrap anew when the bar comes or goes. */
 .container.scrolls {
-    scrollbar-width: thin;
+    padding-right: 8px;
+}
+
+.container.scrolls::-webkit-scrollbar {
+    width: 8px;
+}
+
+.container.scrolls::-webkit-scrollbar-thumb {
+    background: #555;
+    border-radius: 4px;
 }
 
 /* Every row keeps the height its content needs. A row that may shrink is
