@@ -33,3 +33,6 @@ yarn-error.log*
 
 # Claude
 .claude/
+
+# Test coverage report
+coverage/
