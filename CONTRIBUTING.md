@@ -67,6 +67,7 @@ npm run test:packaged  # check what was packed and start it once
 - `node test/run.js stratum` runs only the test groups whose name contains `stratum`.
 - `MOONSHOT_E2E_SHOTS=<folder> npm run test:e2e` saves a picture of the window at every stage. Look at them after a change to the page.
 - On Linux without a display, run the end-to-end test under `xvfb-run`.
+- After a change to `devDependencies`, run `npx npm@11.21.3 install --package-lock-only`. An older npm leaves packages out of `package-lock.json`, and CI then refuses it.
 
 What a change is expected to keep:
 
