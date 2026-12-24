@@ -7,8 +7,13 @@ const {
     buildBlockHeader,
     computeMerkleRoot,
     difficultyToTarget,
+    targetToDifficulty,
+    nbitsToTarget,
+    hashToBigInt,
+    sha256,
     DIFF1_TARGET,
-} = require('../hash-utils');
+    MAX_HASH,
+} = require('../lib/hash-utils');
 
 // Independent helpers (NOT the module's) so the buildBlockHeader test is non-circular.
 function indieReverse(buf) {
@@ -111,5 +116,46 @@ module.exports = function run() {
     assert.strictEqual(reverseBuffer(sha256d(stratumHeader)).toString('hex'),
         '000000002076870fe65a2b6eeed84fa892c0db924f1482243a6247d931dcab32');
 
-    console.log('  hash-utils: mainnet + Stratum known answers, encoder, merkle and difficulty checks passed');
+    // 6) sha256 one-shot path equals the classic streaming path (NIST "abc" vector).
+    assert.strictEqual(sha256(Buffer.from('abc')).toString('hex'),
+        'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+    assert.strictEqual(sha256(Buffer.alloc(0)).toString('hex'),
+        'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+    assert.ok(Buffer.isBuffer(sha256d(raw)), 'digests are Buffers, not hex strings');
+
+    // 7) hashToBigInt reads the digest as a little-endian number.
+    assert.strictEqual(hashToBigInt(sha256d(raw)), BigInt('0x' + knownHash));
+    assert.strictEqual(hashToBigInt(Buffer.alloc(32)), 0n);
+    assert.strictEqual(hashToBigInt(Buffer.alloc(32, 0xff)), MAX_HASH);
+
+    // 8) nbitsToTarget: block #125552's bits, the difficulty-1 bits and the edge cases.
+    assert.strictEqual(nbitsToTarget(Buffer.from('1d00ffff', 'hex')), DIFF1_TARGET);
+    assert.strictEqual(nbitsToTarget(0x1d00ffff), DIFF1_TARGET, 'a uint32 works like the 4 bytes');
+    assert.strictEqual(nbitsToTarget(Buffer.from('1a44b9f2', 'hex')),
+        BigInt('0x00000000000044b9f20000000000000000000000000000000000000000000000'));
+    assert.ok(hashToBigInt(sha256d(raw)) <= nbitsToTarget(Buffer.from('1a44b9f2', 'hex')),
+        'block #125552 meets the target its own header declares');
+    assert.strictEqual(nbitsToTarget(Buffer.from('1b0404cb', 'hex')),
+        BigInt('0x00000000000404cb000000000000000000000000000000000000000000000000'));
+    assert.strictEqual(nbitsToTarget(0x207fffff), BigInt('0x7fffff') << 232n, 'regtest limit');
+    assert.strictEqual(nbitsToTarget(0x03123456), 0x123456n);
+    assert.strictEqual(nbitsToTarget(0x02123456), 0x1234n, 'small exponents shift right');
+    assert.strictEqual(nbitsToTarget(0x01123456), 0x12n);
+    assert.strictEqual(nbitsToTarget(0x00123456), 0n);
+    assert.strictEqual(nbitsToTarget(0x1d800000), 0n, 'a negative target is unusable');
+    assert.strictEqual(nbitsToTarget(0x04923456), 0n, 'sign bit set');
+    assert.strictEqual(nbitsToTarget(0x1d000000), 0n, 'zero mantissa');
+    assert.strictEqual(nbitsToTarget(0xff123456), 0n, 'overflow can never look like an easy target');
+    assert.strictEqual(nbitsToTarget(0x21010000), 0n, 'one bit past 256 overflows');
+    assert.strictEqual(nbitsToTarget(0x2100ffff), BigInt('0xffff') << 240n, 'the largest that still fits');
+
+    // 9) targetToDifficulty is the display inverse of difficultyToTarget.
+    assert.strictEqual(targetToDifficulty(DIFF1_TARGET), 1);
+    assert.strictEqual(targetToDifficulty(DIFF1_TARGET / 4n), 4);
+    assert.strictEqual(targetToDifficulty(DIFF1_TARGET * 2n), 0.5);
+    assert.strictEqual(targetToDifficulty(difficultyToTarget(10000)), 10000);
+    assert.strictEqual(targetToDifficulty(0n), Number.MAX_VALUE, 'never Infinity or a division by zero');
+    assert.strictEqual(targetToDifficulty(MAX_HASH), 0);
+
+    process.stdout.write('  hash-utils: mainnet + Stratum known answers, encoder, merkle, difficulty and nBits checks passed\n');
 };

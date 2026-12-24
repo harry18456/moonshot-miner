@@ -1,197 +1,317 @@
-const walletInput = document.getElementById('wallet-address');
-const intensityInput = document.getElementById('intensity');
-const intensityVal = document.getElementById('intensity-val');
-const toggleBtn = document.getElementById('toggle-mining-btn');
-const settingsBtn = document.getElementById('settings-btn');
-const settingsPanel = document.getElementById('settings-panel');
-const saveBtn = document.getElementById('save-config-btn');
-const statusText = document.getElementById('status-text');
-const hashrateText = document.getElementById('hashrate');
+// Renderer: copies the view model from the main process into the page and
+// sends the user's actions back. It keeps no mining state of its own; the main
+// process is the single source of truth (see lib/view-model.js).
 
-let isMining = false;
-let shareStatusTimer = null;
+const byId = (id) => document.getElementById(id);
 
-// Initialize
-const minimalCheckbox = document.getElementById('minimal-mode');
-const autoStartCheckbox = document.getElementById('auto-start');
-const openAtLoginCheckbox = document.getElementById('open-at-login');
-const titleEl = document.querySelector('.title');
-const statsEl = document.querySelector('.stats');
+const body = document.body;
+const container = byId('container');
+const statusText = byId('status-text');
+const hashrateText = byId('hashrate');
+const detailText = byId('detail');
+const shareCounts = byId('share-counts');
+const shareLast = byId('share-last');
+const toggleBtn = byId('toggle-mining-btn');
+const settingsBtn = byId('settings-btn');
+const hideBtn = byId('hide-btn');
+const settingsPanel = byId('settings-panel');
+const walletInput = byId('wallet-address');
+const walletError = byId('wallet-error');
+const cpuLimitInput = byId('cpu-limit');
+const cpuLimitLabel = byId('cpu-limit-label');
+const minimalCheckbox = byId('minimal-mode');
+const autoStartCheckbox = byId('auto-start');
+const openAtLoginCheckbox = byId('open-at-login');
+const notifySharesCheckbox = byId('notify-shares');
+const languageSelect = byId('language');
+const saveBtn = byId('save-config-btn');
+const saveError = byId('save-error');
+const openLogsBtn = byId('open-logs-btn');
+const quitBtn = byId('quit-btn');
+const versionText = byId('app-version');
 
-// Initialize
-document.addEventListener('DOMContentLoaded', async () => {
-    try {
-        const config = await window.api.getConfig();
+const SAVED_FEEDBACK_MS = 900;
+// Screen pixels are whole, so a window can be a little short of its content
+// without anything being cut off (styles.css keeps the same spare pixels).
+const SCROLL_SLACK_PX = 2;
 
-        if (config) {
-            if (walletInput) {
-                walletInput.value = config.walletAddress || '';
-            } else {
-                console.error('Wallet Input element not found!');
-            }
+let strings = {};
+let savedConfig = null;
+let appVersion = '';
+let isRunning = false;
+// Time stamp of the wallet problem the settings panel was last opened for.
+let shownWalletErrorAt = 0;
+let lastReportedHeight = 0;
+let saving = false;
 
-            if (intensityInput) {
-                intensityInput.value = config.intensity ?? 100;
-                intensityVal.innerText = intensityInput.value;
-            }
+function text(key, fallback = '') {
+    return Object.prototype.hasOwnProperty.call(strings, key) ? strings[key] : fallback;
+}
 
-            // Load Minimal Mode
-            if (config.minimalMode) {
-                minimalCheckbox.checked = true;
-                applyMinimalMode(true);
-            }
-
-            // Load Auto Start
-            if (config.autoStart) {
-                autoStartCheckbox.checked = true;
-            }
-
-            // Load Open At Login
-            if (config.openAtLogin) {
-                openAtLoginCheckbox.checked = true;
-            }
-
-            // Initial resize based on content
-            updateWindowSize();
-
-            // Load Version
-            const version = await window.api.getAppVersion();
-            const versionEl = document.getElementById('app-version');
-            if (versionEl) versionEl.innerText = version;
-
-            // Auto Execute if Configured
-            if (config.walletAddress && config.autoStart) {
-                window.api.startMiner();
-            }
-        }
-    } catch (err) {
-        console.error('Failed to load config', err);
-        alert('Config Load Error: ' + err.message);
+function setTone(element, tone) {
+    for (const name of [...element.classList]) {
+        if (name.startsWith('tone-')) element.classList.remove(name);
     }
-});
+    element.classList.add(`tone-${tone}`);
+}
 
-// Settings Logic
-settingsBtn.addEventListener('click', () => {
-    settingsPanel.classList.toggle('hidden');
-    updateWindowSize();
-});
+function showError(element, message) {
+    element.textContent = message || '';
+    element.hidden = !message;
+}
 
-intensityInput.addEventListener('input', (e) => {
-    intensityVal.innerText = e.target.value;
-});
+function describe(error) {
+    return error && error.message ? error.message : String(error);
+}
 
-saveBtn.addEventListener('click', () => {
-    const newConfig = {
+// --- Window size: the window is exactly as tall as its content ---
+
+// Shows the scrollbar only while the content is taller than the window can
+// get. Scrolling itself always works; this is about the visible bar.
+// The screen decides, not the window: right after the content grows, the
+// window is still too short (for seconds, on a computer without a graphics
+// card), and a bar that came up meanwhile would flash.
+function updateScrollbar() {
+    container.classList.toggle('scrolls', container.scrollHeight - window.screen.availHeight > SCROLL_SLACK_PX);
+}
+
+function reportSize() {
+    updateScrollbar();
+    const height = Math.ceil(container.scrollHeight);
+    if (!height || height === lastReportedHeight) return;
+    lastReportedHeight = height;
+    window.api.resize(height);
+}
+
+// --- Text ---
+
+function updateCpuLabel() {
+    cpuLimitLabel.textContent = text('ui.cpu.label', 'CPU usage: {percent}%').replace('{percent}', cpuLimitInput.value);
+}
+
+function applyStrings(next, locale) {
+    strings = next || {};
+    if (locale) document.documentElement.lang = locale;
+    for (const element of document.querySelectorAll('[data-i18n]')) {
+        element.textContent = text(element.dataset.i18n, element.textContent);
+    }
+    for (const element of document.querySelectorAll('[data-i18n-label]')) {
+        const label = text(element.dataset.i18nLabel, element.getAttribute('aria-label') || '');
+        element.setAttribute('aria-label', label);
+        element.title = label;
+    }
+    for (const element of document.querySelectorAll('[data-i18n-placeholder]')) {
+        element.placeholder = text(element.dataset.i18nPlaceholder, element.placeholder);
+    }
+    versionText.textContent = text('ui.version', 'v{version}').replace('{version}', appVersion);
+    updateCpuLabel();
+}
+
+// --- Settings form ---
+
+function fillForm(config) {
+    walletInput.value = config.walletAddress || '';
+    cpuLimitInput.value = String(config.cpuLimit);
+    minimalCheckbox.checked = !!config.minimalMode;
+    autoStartCheckbox.checked = !!config.autoStart;
+    openAtLoginCheckbox.checked = !!config.openAtLogin;
+    notifySharesCheckbox.checked = !!config.notifyShares;
+    languageSelect.value = config.language || 'auto';
+    updateCpuLabel();
+}
+
+function readForm() {
+    return {
         walletAddress: walletInput.value.trim(),
-        intensity: parseInt(intensityInput.value, 10),
+        cpuLimit: Number(cpuLimitInput.value),
         minimalMode: minimalCheckbox.checked,
         autoStart: autoStartCheckbox.checked,
-        openAtLogin: openAtLoginCheckbox.checked
+        openAtLogin: openAtLoginCheckbox.checked,
+        notifyShares: notifySharesCheckbox.checked,
+        language: languageSelect.value,
     };
-    window.api.saveConfig(newConfig);
+}
 
-    // Apply immediate
-    applyMinimalMode(minimalCheckbox.checked);
+function formIsDirty() {
+    if (!savedConfig) return false;
+    const form = readForm();
+    return Object.keys(form).some((key) => form[key] !== savedConfig[key]);
+}
 
-    settingsPanel.classList.add('hidden');
-    updateWindowSize();
-});
+function setWalletError(message) {
+    showError(walletError, message);
+    if (message) walletInput.setAttribute('aria-invalid', 'true');
+    else walletInput.removeAttribute('aria-invalid');
+}
 
-function applyMinimalMode(isMinimal) {
-    if (isMinimal) {
-        titleEl.style.display = 'none';
-        statsEl.style.display = 'none';
-    } else {
-        titleEl.style.display = 'block';
-        statsEl.style.display = 'flex';
+function setSettingsOpen(open) {
+    if (open && settingsPanel.hidden && savedConfig) {
+        // Opening always starts from what is saved, never from abandoned edits.
+        fillForm(savedConfig);
+        showError(saveError, '');
+        setWalletError('');
+    }
+    settingsPanel.hidden = !open;
+    settingsBtn.setAttribute('aria-expanded', String(open));
+    reportSize();
+}
+
+function applyConfig(config) {
+    savedConfig = config;
+    body.classList.toggle('minimal', !!config.minimalMode);
+    fillForm(config);
+}
+
+// Returns true when the settings were accepted (possibly with a warning,
+// which is then on screen).
+async function saveSettings() {
+    if (saving) return false;
+    saving = true;
+    saveBtn.disabled = true;
+    showError(saveError, '');
+    try {
+        const result = await window.api.saveConfig(readForm());
+        if (!result || !result.ok) {
+            const problem = (result && result.errors) || {};
+            setWalletError(problem.walletAddress || '');
+            if (problem.walletAddress) walletInput.focus();
+            else showError(saveError, text('ui.saveFailed', 'The settings could not be saved.'));
+            return false;
+        }
+        setWalletError('');
+        applyStrings(result.strings, result.locale);
+        applyConfig(result.config);
+        showError(saveError, result.warning || '');
+        return true;
+    } catch (error) {
+        showError(saveError, describe(error));
+        return false;
+    } finally {
+        saving = false;
+        saveBtn.disabled = false;
+        reportSize();
     }
 }
 
-function updateWindowSize() {
-    // Small delay to allow DOM to reflow/render (e.g. after class toggle)
+// --- View model from the main process ---
+
+function applyView(view) {
+    if (!view) return;
+    isRunning = !!view.running;
+
+    statusText.textContent = view.pill.text;
+    setTone(statusText, view.pill.tone);
+    statusText.classList.toggle('pulse', !!view.pill.pulse);
+
+    hashrateText.textContent = view.hashrate;
+    detailText.textContent = view.detail.text;
+    setTone(detailText, view.detail.tone);
+    shareCounts.textContent = view.shares.counts;
+    shareLast.textContent = view.shares.last;
+
+    toggleBtn.textContent = view.button.text;
+    toggleBtn.classList.toggle('active', !!view.button.active);
+
+    // A wallet problem opens the settings on the address field: once for each
+    // time it happens, not again on every later update that still carries it.
+    if (view.walletError && view.errorAt !== shownWalletErrorAt) {
+        shownWalletErrorAt = view.errorAt;
+        setSettingsOpen(true);
+        setWalletError(view.walletError);
+        walletInput.focus();
+    }
+    reportSize();
+}
+
+// A failed request to the main process must not vanish as an unhandled
+// rejection: say it where the user is looking.
+function guarded(action) {
+    return async (event) => {
+        try {
+            await action(event);
+        } catch (error) {
+            detailText.textContent = describe(error);
+            setTone(detailText, 'error');
+            reportSize();
+        }
+    };
+}
+
+// --- Events ---
+
+settingsBtn.addEventListener('click', () => {
+    setSettingsOpen(settingsPanel.hidden);
+});
+
+hideBtn.addEventListener('click', () => {
+    window.api.hideWindow();
+});
+
+cpuLimitInput.addEventListener('input', updateCpuLabel);
+
+walletInput.addEventListener('input', () => {
+    setWalletError('');
+    reportSize();
+});
+
+settingsPanel.addEventListener('submit', guarded(async (event) => {
+    event.preventDefault();
+    const saved = await saveSettings();
+    // A warning stays on screen: the panel is not closed over it.
+    if (!saved || !saveError.hidden) return;
+    // Show that it worked before the panel closes.
+    saveBtn.textContent = text('ui.saved', 'Saved');
     setTimeout(() => {
-        const container = document.querySelector('.container');
-        if (container) {
-            const contentHeight = container.scrollHeight;
-            // Add a small buffer for OS borders/shadows if needed, though frameless usually exact.
-            // We add a little padding to be safe.
-            // We use ceil to avoid fractional pixel cutoff.
-            const targetHeight = Math.ceil(contentHeight);
+        saveBtn.textContent = text('ui.save', 'Save and apply');
+        // What came up meanwhile stays on screen: a problem with the address,
+        // a warning, or what the user has typed since.
+        if (walletError.hidden && saveError.hidden && !formIsDirty()) setSettingsOpen(false);
+    }, SAVED_FEEDBACK_MS);
+}));
 
-            // call resize
-            window.api.resizeMe(350, targetHeight);
-        }
-    }, 10);
-}
-
-// Mining Control
-toggleBtn.addEventListener('click', () => {
-    if (isMining) {
-        window.api.stopMiner();
-    } else {
-        if (!walletInput.value) {
-            alert('Please enter a BTC wallet address first!');
-            settingsPanel.classList.remove('hidden');
-            updateWindowSize();
-            return;
-        }
-        window.api.startMiner();
+toggleBtn.addEventListener('click', guarded(async () => {
+    if (isRunning) {
+        await window.api.stopMiner();
+        return;
     }
+    // Mining always uses what is saved, so pending edits are saved first.
+    if (!settingsPanel.hidden && formIsDirty()) {
+        const saved = await saveSettings();
+        if (!saved) return;
+    }
+    const result = await window.api.startMiner();
+    if (result && result.ok && saveError.hidden) setSettingsOpen(false);
+}));
+
+openLogsBtn.addEventListener('click', guarded(async () => {
+    const problem = await window.api.openLogs();
+    showError(saveError, problem || '');
+    reportSize();
+}));
+
+quitBtn.addEventListener('click', () => {
+    window.api.quit();
 });
 
-// Status Updates
-window.api.onStatusUpdate((data) => {
-    const { state, message } = data;
-
-    clearTimeout(shareStatusTimer);
-    shareStatusTimer = null;
-
-    statusText.innerText = state;
-    statusText.className = 'status-indicator'; // reset
-    statusText.title = message || '';
-    statusText.style.color = '';
-
-    const shareResult = state === 'SUBMITTED' || state === 'ACCEPTED' || state === 'REJECTED';
-    if (data.active || state === 'MINING' || state === 'CONNECTING' || shareResult) {
-        isMining = true;
-        toggleBtn.innerText = 'Stop';
-        toggleBtn.classList.add('active');
-
-        if (state === 'MINING') statusText.classList.add('mining');
-        if (state === 'CONNECTING') statusText.classList.add('connected');
-        if (state === 'ERROR') statusText.classList.add('error');
-    } else {
-        isMining = false;
-        toggleBtn.innerText = 'Start Mining';
-        toggleBtn.classList.remove('active');
-        if (state === 'ERROR') {
-            statusText.classList.add('error');
-            // Non-blocking: show the detail as a tooltip instead of a modal alert,
-            // which would otherwise stack up during reconnect / share-reject bursts.
-            if (message) statusText.title = message;
-        }
-    }
-
-    if (shareResult) {
-        // A rejected share does not stop the worker; keep the Stop control active.
-        if (state === 'REJECTED') statusText.classList.add('error');
-        else statusText.style.color = '#ffd700';
-        shareStatusTimer = setTimeout(() => {
-            // Revert visually to mining if still mining
-            if (isMining) {
-                statusText.innerText = 'MINING';
-                statusText.style.color = ''; // Reset to class style
-                statusText.className = 'status-indicator mining';
-            }
-        }, 1500);
-
-        // Share result is reflected in the status indicator above.
-    }
+document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !settingsPanel.hidden) setSettingsOpen(false);
 });
 
-window.api.onWorkerMessage((msg) => {
-    if (msg.type === 'hashrate') {
-        hashrateText.innerText = `${msg.payload} H/s`;
+window.api.onView(applyView);
+window.addEventListener('resize', updateScrollbar);
+
+document.addEventListener('DOMContentLoaded', async () => {
+    try {
+        const boot = await window.api.bootstrap();
+        appVersion = boot.version || '';
+        applyStrings(boot.strings, boot.locale);
+        applyConfig(boot.config);
+        applyView(boot.view);
+    } catch (error) {
+        detailText.textContent = `Could not load the app state: ${describe(error)}`;
+        setTone(detailText, 'error');
     }
-    // Also handle status from worker if needed
+    // Text can wrap onto more lines at any time; keep the window fitted.
+    if (typeof ResizeObserver === 'function') new ResizeObserver(() => reportSize()).observe(container);
+    reportSize();
 });

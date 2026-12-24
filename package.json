@@ -1,69 +1,118 @@
 {
   "name": "moonshot-miner",
+  "version": "1.2.0",
+  "description": "A cross-platform Bitcoin solo miner",
+  "private": true,
+  "main": "main.js",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/harry18456/moonshot-miner.git"
   },
-  "version": "1.1.2",
-  "description": "A cross-platform Bitcoin solo miner",
-  "main": "main.js",
-  "scripts": {
-    "start": "electron .",
-    "dist": "electron-builder",
-    "test": "node test/run.js"
-  },
-  "keywords": [],
   "author": "harry18456",
   "license": "MIT",
   "type": "commonjs",
-  "dependencies": {
-    "dotenv": "^17.2.3",
-    "electron-store": "^11.0.2"
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/run.js",
+    "test:e2e": "node test/e2e/run.js",
+    "test:packaged": "node test/e2e/packaged.js",
+    "coverage": "c8 node test/run.js",
+    "pack": "electron-builder --dir --publish never",
+    "dist": "electron-builder --publish never"
   },
   "devDependencies": {
-    "electron": "^39.2.7",
-    "electron-builder": "^26.4.0"
+    "c8": "^12.0.0",
+    "electron": "45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "c8": {
+    "all": true,
+    "include": [
+      "*.js",
+      "lib/**/*.js"
+    ],
+    "reporter": [
+      "text",
+      "lcov"
+    ],
+    "check-coverage": true,
+    "lines": 95,
+    "functions": 95,
+    "branches": 90,
+    "statements": 95
   },
   "build": {
     "appId": "com.moonshot.miner",
     "productName": "Moonshot Miner",
-    "win": {
-      "target": "nsis",
-      "icon": "icon.png"
-    },
-    "mac": {
-      "target": "dmg",
-      "icon": "icon.png"
-    },
-    "linux": {
-      "target": "AppImage",
-      "icon": "icon.png",
-      "category": "Utility"
-    },
+    "artifactName": "Moonshot-Miner-${version}-${os}-${arch}.${ext}",
     "files": [
-      "**/*",
-      "!**/*.ts",
-      "!*.map",
-      "!package-lock.json",
-      "!dist",
-      "!node_modules",
-      "node_modules",
-      "!build_helper.bat",
-      "!.git",
-      "!.github",
-      "!.claude",
-      "!*.md",
-      "!LICENSE",
-      "!mk_cache",
-      "!.env",
-      "!.env.*",
-      "!test",
-      "!**/*.test.js"
+      "main.js",
+      "preload.js",
+      "renderer.js",
+      "miner.worker.js",
+      "index.html",
+      "styles.css",
+      "icon.png",
+      "lib/**/*.js",
+      "assets/**/*"
     ],
-    "compression": "maximum",
     "asar": true,
+    "compression": "maximum",
+    "publish": null,
     "directories": {
       "output": "dist"
+    },
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "icon.png"
+    },
+    "nsis": {
+      "differentialPackage": false
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "icon.png",
+      "category": "public.app-category.utilities",
+      "identity": "-",
+      "hardenedRuntime": false
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "icon.png",
+      "category": "Utility",
+      "executableArgs": []
     }
   }
 }

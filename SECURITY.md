@@ -2,12 +2,14 @@
 
 ## Supported Versions
 
-Use this section to tell people about which versions of your project are currently being supported with security updates.
+Security fixes go into the latest release only.
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 1.0.x   | :white_check_mark: |
-| < 1.0   | :x:                |
+| 1.2.x   | :white_check_mark: |
+| < 1.2   | :x:                |
+
+Versions before 1.2 trust the data a mining pool sends and do not check where a block reward would be paid. Please update.
 
 ## Reporting a Vulnerability
 

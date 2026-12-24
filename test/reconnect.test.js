@@ -1,74 +1,229 @@
-// Behavioral test for the reconnect state machine (#1 fix). Loads the REAL
-// miner.worker.js with mocked `net` + `worker_threads`, drives a failed-reconnect
-// sequence, and asserts auto-reconnect keeps scheduling (no isReconnecting wedge).
+// Connection lifecycle of the real worker: reconnect backoff, dead-connection
+// detection, handshake and share timeouts, and survival of hostile input.
 const assert = require('assert');
-const path = require('path');
-const Module = require('module');
+const createWorker = require('./worker-harness');
+const { job } = createWorker;
+
+const never = () => Buffer.alloc(32, 0xff);
+const always = () => Buffer.alloc(32);
+const keepAlive = { method: 'mining.set_difficulty', params: [1] };
 
 module.exports = function run() {
-    const sockets = [];
-    let connectAttempts = 0;
-
-    class FakeSocket {
-        constructor() { this.handlers = {}; this.destroyed = false; sockets.push(this); }
-        setEncoding() {}
-        // Stay "in progress": do NOT invoke the success callback, simulating a
-        // TCP connect that errors/closes before it ever connects.
-        connect() { connectAttempts++; }
-        on(ev, h) { this.handlers[ev] = h; return this; }
-        removeAllListeners() { this.handlers = {}; }
-        destroy() { this.destroyed = true; }
-        write() { return true; }
-        emit(ev, ...args) { if (this.handlers[ev]) this.handlers[ev](...args); }
+    const failures = [];
+    function check(name, test) {
+        try { test(); process.stdout.write(`  reconnect: ${name}\n`); }
+        catch (error) { failures.push(`${name}: ${error.stack}`); }
     }
 
-    const fakeParentPort = { postMessage: () => {} };
-
-    // Capture reconnect timers so we can fire them deterministically (no 5s wait).
-    const realSetTimeout = global.setTimeout;
-    const timers = [];
-    global.setTimeout = (fn) => { timers.push(fn); return { __fakeTimer: true }; };
-    const flushTimer = () => { const fn = timers.shift(); if (fn) fn(); };
-
-    // Intercept ONLY the worker's require('worker_threads') and require('net').
-    const realRequire = Module.prototype.require;
-    Module.prototype.require = function (id) {
-        if (id === 'worker_threads') {
-            return { parentPort: fakeParentPort, workerData: { walletAddress: 'bc1qtest', intensity: 100 } };
+    check('auto-reconnect survives repeated TCP failures and backs off to 60 s', () => {
+        const worker = createWorker();
+        const delays = [];
+        for (let attempt = 0; attempt < 7; attempt++) {
+            const socket = worker.sockets.at(-1);
+            // Node emits 'error' then 'close'; the connect callback never runs.
+            socket.emit('error', { message: 'connect ECONNREFUSED 127.0.0.1:3333', code: 'ECONNREFUSED' });
+            socket.emit('close');
+            assert.strictEqual(worker.named('reconnect').length, 1, 'exactly one reconnect is pending');
+            delays.push(worker.fire('reconnect').delay);
         }
-        if (id === 'net') return { Socket: FakeSocket };
-        return realRequire.apply(this, arguments);
-    };
+        assert.deepStrictEqual(delays, [5000, 10000, 20000, 40000, 60000, 60000, 60000]);
+        assert.strictEqual(worker.sockets.length, 8);
+        assert.ok(worker.sockets.slice(0, 7).every(socket => socket.destroyed), 'old sockets are destroyed');
+        const errors = worker.ofType('error');
+        assert.strictEqual(errors.length, 7);
+        assert.strictEqual(errors[0].code, 'SOCKET');
+        assert.strictEqual(errors[0].errno, 'ECONNREFUSED');
+        assert.strictEqual(worker.ofType('state').filter(m => m.state === 'disconnected')[1].retryInMs, 10000);
+    });
 
-    try {
-        const workerPath = path.join(__dirname, '..', 'miner.worker.js');
-        delete require.cache[require.resolve(workerPath)];
-        require(workerPath); // runs connect() once at module load -> attempt #1
+    check('a working session resets the backoff', () => {
+        const worker = createWorker({ hash: never });
+        worker.sockets[0].emit('close');
+        assert.strictEqual(worker.fire('reconnect').delay, 5000);
+        worker.sockets[1].emit('close');
+        assert.strictEqual(worker.fire('reconnect').delay, 10000);
+        const socket = worker.login();
+        socket.feed(job());
+        socket.emit('close');
+        assert.strictEqual(worker.fire('reconnect').delay, 5000);
+    });
 
-        assert.strictEqual(connectAttempts, 1, 'initial connect on load');
+    check('TCP keepalive and no-delay are enabled on every socket', () => {
+        const worker = createWorker();
+        worker.sockets[0].emit('close');
+        worker.fire('reconnect');
+        for (const socket of worker.sockets) {
+            assert.deepStrictEqual(socket.options,
+                { encoding: 'utf8', keepAlive: { enable: true, delay: 30000 }, noDelay: true });
+        }
+    });
 
-        // Initial connection fails at the TCP layer (error then close, no success).
-        sockets[0].emit('error', { message: 'ECONNREFUSED' });
-        sockets[0].emit('close');
-        assert.strictEqual(timers.length, 1, 'one reconnect timer after first failure');
+    check('the watchdog reconnects when the pool goes silent for 90 s', () => {
+        const worker = createWorker({ hash: never });
+        const socket = worker.login();
+        socket.feed(job());
+        for (let i = 0; i < 5; i++) worker.fire('watchdog'); // 75 s of silence
+        assert.ok(!socket.destroyed);
+        socket.feed(keepAlive); // any line from the pool restarts the count
+        for (let i = 0; i < 5; i++) worker.fire('watchdog'); // 75 s since that line
+        assert.ok(!socket.destroyed, 'data from the pool keeps the session alive');
+        worker.fire('watchdog'); // 90 s
+        assert.ok(socket.destroyed, 'a silent connection is closed even though TCP reported nothing');
+        assert.strictEqual(worker.ofType('error').at(-1).code, 'POOL_SILENT');
+        assert.strictEqual(worker.states().at(-1), 'disconnected');
+        assert.strictEqual(worker.named('reconnect').length, 1);
+        assert.strictEqual(worker.named('watchdog').length, 0, 'the old watchdog is gone');
+        worker.drain();
+        assert.strictEqual(worker.named('resumeMining').length, 0, 'the dead session stops hashing');
+    });
 
-        // Fire the reconnect -> attempt #2.
-        flushTimer();
-        assert.strictEqual(connectAttempts, 2, 'second connect attempt');
+    check('a pool that never answers the handshake is dropped after 30 s', () => {
+        const worker = createWorker();
+        const socket = worker.sockets[0];
+        socket.connected(); // TCP is up, but mining.subscribe gets no answer
+        worker.fire('watchdog');
+        assert.ok(!socket.destroyed);
+        worker.fire('watchdog');
+        assert.ok(socket.destroyed);
+        assert.strictEqual(worker.ofType('error').at(-1).code, 'HANDSHAKE_TIMEOUT');
+        assert.strictEqual(worker.named('reconnect').length, 1);
+    });
 
-        // The RECONNECT also fails at the TCP layer — the exact wedge scenario.
-        sockets[1].emit('error', { message: 'ECONNREFUSED' });
-        sockets[1].emit('close');
+    check('a share with no answer is reported as unknown after 60 s', () => {
+        const worker = createWorker({ hash: always });
+        const socket = worker.login();
+        socket.feed(job());
+        const { id } = worker.ofType('share_submitted')[0];
+        for (let i = 0; i < 3; i++) {
+            worker.fire('watchdog');
+            socket.feed(keepAlive);
+        }
+        assert.strictEqual(worker.ofType('share_unknown').length, 0, 'still waiting at 45 s');
+        worker.fire('watchdog');
+        assert.deepStrictEqual(worker.ofType('share_unknown'),
+            [{ type: 'share_unknown', id, reason: 'timeout', blockCandidate: true }]);
+        socket.feed({ id, result: true, error: null });
+        assert.strictEqual(worker.ofType('share_accepted').length, 0, 'a settled share is not reported twice');
+    });
 
-        // With the fix (isReconnecting reset at the top of connect), a further
-        // reconnect IS scheduled. With the bug, timers.length would be 0 here.
-        assert.strictEqual(timers.length, 1, 'reconnect re-scheduled AFTER a failed reconnect (no wedge)');
-        flushTimer();
-        assert.strictEqual(connectAttempts, 3, 'third connect attempt — auto-reconnect survives repeated failures');
-    } finally {
-        Module.prototype.require = realRequire;
-        global.setTimeout = realSetTimeout;
-    }
+    check('shares still waiting when the connection drops are reported as unknown', () => {
+        const worker = createWorker({ hash: always });
+        const socket = worker.login();
+        socket.feed(job());
+        socket.emit('close');
+        const unknown = worker.ofType('share_unknown');
+        assert.strictEqual(unknown.length, 1);
+        assert.strictEqual(unknown[0].reason, 'disconnected');
+        assert.strictEqual(unknown[0].id, worker.ofType('share_submitted')[0].id);
+    });
 
-    console.log('  reconnect: auto-reconnect survives repeated TCP-level failures (isReconnecting wedge fixed)');
+    check('an endless line without a newline forces a reconnect', () => {
+        const worker = createWorker();
+        const socket = worker.login();
+        socket.raw('x'.repeat(1000001));
+        assert.ok(socket.destroyed);
+        assert.strictEqual(worker.ofType('error').at(-1).code, 'OVERSIZED_MESSAGE');
+        assert.strictEqual(worker.named('reconnect').length, 1);
+    });
+
+    check('garbage lines are survived and reported once per connection', () => {
+        const worker = createWorker({ hash: never });
+        const socket = worker.login();
+        for (const line of ['not json', 'null', '42', '"text"', '[]', '{}', '{"method":5}', '{"id":7}', '\r', '   ']) {
+            socket.raw(`${line}\n`);
+        }
+        const errors = worker.ofType('error');
+        assert.strictEqual(errors.length, 1);
+        assert.strictEqual(errors[0].code, 'PROTOCOL');
+        // A message split across two TCP chunks is reassembled.
+        const text = `${JSON.stringify(job())}\n`;
+        socket.raw(text.slice(0, 57));
+        assert.ok(!worker.states().includes('mining'));
+        socket.raw(text.slice(57));
+        worker.drain();
+        assert.strictEqual(worker.states().at(-1), 'mining', 'the session still works afterwards');
+        assert.strictEqual(worker.ofType('error').length, 1);
+    });
+
+    check('a refused or malformed subscription is retried', () => {
+        const worker = createWorker();
+        const answers = [
+            { id: 1, result: null, error: [20, 'Pool is full', null] },
+            { id: 1, result: [[], 'zz', 8], error: null },
+            { id: 1, result: [[], 'abcd1234', 9], error: null },
+            { id: 1, result: 'nonsense', error: null },
+        ];
+        for (const answer of answers) {
+            const socket = worker.sockets.at(-1);
+            socket.connected();
+            socket.feed(answer);
+            assert.ok(socket.destroyed, JSON.stringify(answer));
+            assert.strictEqual(worker.ofType('error').at(-1).code, 'SUBSCRIBE_FAILED');
+            assert.strictEqual(socket.writes.filter(m => m.method === 'mining.authorize').length, 0);
+            worker.fire('reconnect');
+        }
+        assert.match(worker.ofType('error')[0].message, /Pool is full/);
+        assert.strictEqual(worker.ofType('fatal').length, 0, 'the worker keeps trying');
+    });
+
+    // ckpool checks an address by asking its own bitcoin node, and reads no
+    // answer as "invalid". So a refusal is not the end: it is tried again.
+    check('a refused address is tried again, more slowly each time', () => {
+        const worker = createWorker({ hash: never });
+        // The two forms live ckpool answers with: a plain string, and nothing at all.
+        const answers = [
+            { result: false, error: 'Invalid bitcoin address', id: 2 },
+            { result: false, error: null, id: 2 },
+            { result: null, error: [24, 'Unauthorized worker', null], id: 2 },
+            { result: false, error: 'Invalid bitcoin address', id: 2 },
+            { result: false, error: 'Invalid bitcoin address', id: 2 },
+        ];
+        const waits = [];
+        answers.forEach((answer, index) => {
+            const socket = worker.subscribe();
+            socket.feed(answer);
+            assert.ok(socket.destroyed, 'the connection is closed');
+            assert.deepStrictEqual(worker.timers.map((timer) => timer.name), ['reconnect'], 'only the next attempt is pending');
+            const waiting = worker.ofType('state').at(-1);
+            assert.deepStrictEqual([waiting.state, waiting.reason, waiting.refusals], ['disconnected', 'sign-in refused', index + 1]);
+            waits.push(waiting.retryInMs);
+            // Work that arrives for the dead session is never mined.
+            socket.feed(job());
+            worker.drain();
+            assert.strictEqual(worker.immediates.length, 0);
+            assert.strictEqual(worker.fire('reconnect').delay, waiting.retryInMs);
+        });
+        assert.deepStrictEqual(waits.map((ms) => ms / 60000), [1, 5, 15, 30, 30]);
+        assert.strictEqual(worker.ofType('fatal').length, 0, 'the worker keeps trying');
+        const errors = worker.ofType('error');
+        assert.deepStrictEqual(errors.map((error) => error.code), Array(5).fill('AUTH_FAILED'));
+        assert.deepStrictEqual(errors.slice(0, 3).map((error) => error.message),
+            ['Invalid bitcoin address', 'the pool did not accept the wallet address', 'Unauthorized worker']);
+    });
+
+    check('an accepted sign-in ends the run of refusals', () => {
+        const worker = createWorker({ hash: never });
+        const refuse = () => {
+            worker.subscribe().feed({ result: false, error: 'Invalid bitcoin address', id: 2 });
+            return worker.fire('reconnect').delay;
+        };
+        assert.deepStrictEqual([refuse(), refuse()], [60000, 300000]);
+        const socket = worker.login();
+        socket.feed(job());
+        worker.drain();
+        assert.strictEqual(worker.states().at(-1), 'mining');
+        socket.emit('close');
+        assert.strictEqual(worker.fire('reconnect').delay, 5000, 'a lost connection waits as always');
+        assert.strictEqual(refuse(), 60000, 'and a later refusal starts from the short wait again');
+    });
+
+    check('a stop request during the wait after a refusal leaves nothing behind', () => {
+        const worker = createWorker();
+        worker.subscribe().feed({ result: false, error: 'Invalid bitcoin address', id: 2 });
+        worker.send({ type: 'stop' });
+        assert.deepStrictEqual(worker.timers, []);
+        assert.strictEqual(worker.messages.at(-1).type, 'stopped');
+    });
+
+    assert.strictEqual(failures.length, 0, failures.join('\n'));
 };

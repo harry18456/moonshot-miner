@@ -3,62 +3,89 @@
 
 <head>
     <meta charset="UTF-8">
+    <!-- Second layer under the response-header policy set in lib/app.js. -->
+    <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Moonshot Miner</title>
     <link rel="stylesheet" href="styles.css">
 </head>
 
 <body>
-    <div class="container">
+    <div class="container" id="container">
         <div class="header">
             <div class="title">Moonshot 🚀</div>
-            <div class="status-indicator" id="status-text">IDLE</div>
+            <div class="header-right">
+                <div class="status-indicator tone-idle" id="status-text" role="status" aria-live="polite">IDLE</div>
+                <button type="button" id="hide-btn" class="btn chrome" data-i18n-label="ui.hide" aria-label="Hide to tray"
+                    title="Hide to tray">&#x2715;</button>
+            </div>
         </div>
 
-        <div class="stats">
+        <div class="stats" id="stats">
             <div class="stat-item">
-                <span class="label">Speed</span>
+                <span class="label" data-i18n="ui.speed">Speed</span>
                 <span class="value" id="hashrate">0 H/s</span>
             </div>
-            <!-- <div class="stat-item">
-                <span class="label">Shares</span>
-                <span class="value">0</span>
-            </div> -->
+        </div>
+
+        <p class="detail tone-muted" id="detail" role="status" aria-live="polite"></p>
+
+        <div class="shares" id="shares">
+            <div id="share-counts"></div>
+            <div id="share-last"></div>
         </div>
 
         <div class="controls">
-            <button id="toggle-mining-btn" class="btn primary">Start Mining</button>
-            <button id="settings-btn" class="btn icon">⚙️</button>
+            <button type="button" id="toggle-mining-btn" class="btn primary">Start mining</button>
+            <button type="button" id="settings-btn" class="btn icon" data-i18n-label="ui.settings" aria-label="Settings"
+                title="Settings" aria-expanded="false" aria-controls="settings-panel">⚙️</button>
         </div>
 
-        <div class="settings-panel hidden" id="settings-panel">
+        <form class="settings-panel" id="settings-panel" hidden novalidate>
             <div class="input-group">
-                <label>BTC Wallet Address</label>
-                <input type="text" id="wallet-address" placeholder="1A1zP1eP...">
+                <label for="wallet-address" data-i18n="ui.wallet.label">Your Bitcoin address</label>
+                <input type="text" id="wallet-address" maxlength="120" spellcheck="false" autocomplete="off"
+                    autocapitalize="off" data-i18n-placeholder="ui.wallet.placeholder" aria-describedby="wallet-error">
+                <p class="field-error" id="wallet-error" role="alert" hidden></p>
             </div>
             <div class="input-group">
-                <label for="intensity">Intensity (Sleep ms): <span id="intensity-val">100</span></label>
-                <input type="range" id="intensity" min="0" max="1000" step="10" value="100">
+                <label for="cpu-limit" id="cpu-limit-label">CPU usage</label>
+                <input type="range" id="cpu-limit" min="1" max="100" step="1" value="50" aria-describedby="cpu-limit-hint">
+                <p class="hint" id="cpu-limit-hint" data-i18n="ui.cpu.hint"></p>
             </div>
-            <div class="input-group" style="display: flex; align-items: center; gap: 8px;">
-                <input type="checkbox" id="minimal-mode" style="width: auto;">
-                <label for="minimal-mode" style="margin: 0; cursor: pointer;">Minimal Mode (Hide Hashrate)</label>
+            <div class="input-group check-row">
+                <input type="checkbox" id="minimal-mode">
+                <label for="minimal-mode" data-i18n="ui.minimal">Minimal mode</label>
             </div>
-            <div class="input-group" style="display: flex; align-items: center; gap: 8px;">
-                <input type="checkbox" id="auto-start" style="width: auto;">
-                <label for="auto-start" style="margin: 0; cursor: pointer;">Auto Mine (Start logic on app
-                    launch)</label>
+            <div class="input-group check-row">
+                <input type="checkbox" id="auto-start">
+                <label for="auto-start" data-i18n="ui.autoStart">Start mining when the app opens</label>
             </div>
-            <div class="input-group" style="display: flex; align-items: center; gap: 8px;">
-                <input type="checkbox" id="open-at-login" style="width: auto;">
-                <label for="open-at-login" style="margin: 0; cursor: pointer;">Run on Windows Startup</label>
+            <div class="input-group check-row">
+                <input type="checkbox" id="open-at-login">
+                <label for="open-at-login" data-i18n="ui.openAtLogin">Open the app when I sign in</label>
             </div>
-            <button id="save-config-btn" class="btn primary" style="width: 100%; margin-top: 10px;">Save &
-                Apply</button>
-            <div style="text-align: center; margin-top: 10px; font-size: 0.8em; opacity: 0.7;">
-                v<span id="app-version">...</span>
+            <div class="input-group check-row">
+                <input type="checkbox" id="notify-shares">
+                <label for="notify-shares" data-i18n="ui.notifyShares">Notify me when the pool answers a share</label>
             </div>
-        </div>
+            <div class="input-group">
+                <label for="language" data-i18n="ui.language">Language</label>
+                <select id="language">
+                    <option value="auto" data-i18n="ui.language.auto">Same as system</option>
+                    <option value="en">English</option>
+                    <option value="zh-TW">繁體中文</option>
+                </select>
+            </div>
+            <p class="field-error" id="save-error" role="alert" hidden></p>
+            <button type="submit" id="save-config-btn" class="btn primary wide" data-i18n="ui.save">Save and apply</button>
+            <div class="panel-footer">
+                <button type="button" id="open-logs-btn" class="btn link" data-i18n="ui.openLogs">Open log folder</button>
+                <button type="button" id="quit-btn" class="btn link" data-i18n="ui.quit">Quit Moonshot Miner</button>
+                <span id="app-version"></span>
+            </div>
+        </form>
     </div>
     <script src="renderer.js"></script>
 </body>

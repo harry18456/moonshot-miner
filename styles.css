@@ -1,61 +1,142 @@
+:root {
+    --orange: #f7931a;
+    --orange-dark: #e08214;
+    --green: #4cd964;
+    --amber: #ffcc00;
+    --gold: #ffd700;
+    --red: #ff3b30;
+    --red-soft: #ff8a80;
+    --text: #fff;
+    --text-muted: #b8b8b8;
+    --surface: rgba(255, 255, 255, 0.06);
+    --focus: #6cb6ff;
+}
+
+html,
+body {
+    height: 100%;
+}
+
 body {
     margin: 0;
     padding: 0;
-    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-    background: rgba(17, 17, 17, 0.9);
+    font-family: 'Segoe UI', 'Microsoft JhengHei', 'PingFang TC', Tahoma, Geneva, Verdana, sans-serif;
+    font-size: 16px;
     /* Dark semi-transparent */
-    color: #fff;
+    background: rgba(17, 17, 17, 0.92);
+    color: var(--text);
     overflow: hidden;
     user-select: none;
     -webkit-app-region: no-drag;
-    /* Default no drag, allows resizing at edges */
+}
+
+[hidden] {
+    display: none !important;
 }
 
 .container {
     padding: 16px;
     display: flex;
     flex-direction: column;
-    height: auto;
-    min-height: 100px;
     box-sizing: border-box;
+    /* When the content is taller than the screen, the window stops at the
+       work area and the content scrolls instead of being cut off.
+       The window is sized in whole screen pixels, so on a scaled display it
+       can end up a fraction of a pixel shorter than its content. The two
+       spare pixels keep that from switching on a scrollbar; body clips them. */
+    max-height: calc(100vh + 2px);
+    overflow-y: auto;
 }
+
+/* Scrolling always works, but the bar is drawn only while the content is
+   taller than the screen (renderer.js sets .scrolls). The window follows its
+   content late; a bar that came up meanwhile would flash. */
+.container::-webkit-scrollbar {
+    width: 0;
+}
+
+/* The bar takes half of the padding on its side, so the text keeps its width
+   and does not wrap anew when the bar comes or goes. */
+.container.scrolls {
+    padding-right: 8px;
+}
+
+.container.scrolls::-webkit-scrollbar {
+    width: 8px;
+}
+
+.container.scrolls::-webkit-scrollbar-thumb {
+    background: #555;
+    border-radius: 4px;
+}
+
+/* Every row keeps the height its content needs. A row that may shrink is
+   squeezed when its text wraps onto another line: the text then spills over
+   the row below, and the page never asks for a taller window. */
+.container > * {
+    flex-shrink: 0;
+}
+
+/* --- Header --- */
 
 .header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 20px;
+    gap: 8px;
+    margin-bottom: 14px;
+    /* Only the header drags the window */
     -webkit-app-region: drag;
-    /* Only drag from header */
     cursor: move;
+}
+
+.header-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
 }
 
 .title {
     font-weight: bold;
     font-size: 1.2rem;
-    color: #f7931a;
     /* Bitcoin Orange */
+    color: var(--orange);
+    white-space: nowrap;
 }
 
 .status-indicator {
     font-size: 0.8rem;
-    padding: 4px 8px;
+    padding: 4px 10px;
     background: #333;
     border-radius: 12px;
     font-weight: bold;
     text-transform: uppercase;
+    white-space: nowrap;
 }
 
-.status-indicator.connected {
-    color: #4cd964;
+/* Colour always comes with different wording, never colour alone. */
+.status-indicator.tone-idle {
+    color: var(--text-muted);
 }
 
-.status-indicator.error {
-    color: #ff3b30;
+.status-indicator.tone-busy {
+    color: var(--amber);
 }
 
-.status-indicator.mining {
-    color: #4cd964;
+.status-indicator.tone-ok {
+    color: var(--green);
+}
+
+.status-indicator.tone-gold {
+    color: var(--gold);
+}
+
+.status-indicator.tone-error {
+    color: var(--red-soft);
+}
+
+.status-indicator.pulse {
     animation: pulse 2s infinite;
 }
 
@@ -65,7 +146,7 @@ body {
     }
 
     50% {
-        opacity: 0.5;
+        opacity: 0.55;
     }
 
     100% {
@@ -73,15 +154,26 @@ body {
     }
 }
 
+@media (prefers-reduced-motion: reduce) {
+    .status-indicator.pulse {
+        animation: none;
+    }
+
+    .btn {
+        transition: none;
+    }
+}
+
+/* --- Status body --- */
+
 .stats {
     display: flex;
-    justify-content: Space-between;
-    margin-bottom: 20px;
+    margin-bottom: 10px;
     text-align: center;
 }
 
 .stat-item {
-    background: rgba(255, 255, 255, 0.05);
+    background: var(--surface);
     padding: 10px;
     border-radius: 8px;
     width: 100%;
@@ -90,20 +182,51 @@ body {
 .stat-item .label {
     display: block;
     font-size: 0.7rem;
-    color: #aaa;
+    color: var(--text-muted);
     margin-bottom: 4px;
 }
 
 .stat-item .value {
     font-size: 1.2rem;
     font-weight: bold;
+    font-variant-numeric: tabular-nums;
 }
+
+.detail {
+    margin: 0 0 8px;
+    font-size: 0.78rem;
+    line-height: 1.35;
+    min-height: 1.35em;
+    overflow-wrap: anywhere;
+    user-select: text;
+}
+
+.detail.tone-muted {
+    color: var(--text-muted);
+}
+
+.detail.tone-warn {
+    color: var(--amber);
+}
+
+.detail.tone-error {
+    color: var(--red-soft);
+}
+
+.shares {
+    margin-bottom: 12px;
+    font-size: 0.72rem;
+    line-height: 1.4;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+/* --- Buttons --- */
 
 .controls {
     display: flex;
     gap: 10px;
-    -webkit-app-region: no-drag;
-    /* Buttons must be clickable */
 }
 
 .btn {
@@ -111,23 +234,39 @@ body {
     padding: 8px 16px;
     border-radius: 6px;
     cursor: pointer;
+    font: inherit;
+    font-size: 0.85rem;
     font-weight: bold;
     transition: background 0.2s;
-    outline: none;
+    -webkit-app-region: no-drag;
+}
+
+/* Keyboard users must see where they are. */
+.btn:focus-visible,
+input:focus-visible,
+select:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+}
+
+.btn:disabled {
+    opacity: 0.6;
+    cursor: default;
 }
 
 .btn.primary {
-    background: #f7931a;
-    color: white;
+    background: var(--orange);
+    color: #111;
     flex: 1;
 }
 
-.btn.primary:hover {
-    background: #e08214;
+.btn.primary:hover:not(:disabled) {
+    background: var(--orange-dark);
 }
 
 .btn.primary.active {
-    background: #ff3b30;
+    background: var(--red);
+    color: #fff;
 }
 
 .btn.icon {
@@ -136,28 +275,49 @@ body {
     padding: 8px 12px;
 }
 
-.btn.icon:hover {
+.btn.icon:hover,
+.btn.icon[aria-expanded="true"] {
     background: #444;
 }
 
-.btn.secondary {
+.btn.chrome {
+    background: transparent;
+    color: var(--text-muted);
+    padding: 2px 7px;
+    font-size: 0.8rem;
+    line-height: 1.4;
+}
+
+.btn.chrome:hover {
     background: #444;
-    color: white;
+    color: var(--text);
+}
+
+.btn.wide {
     width: 100%;
-    margin-top: 10px;
+    margin-top: 4px;
 }
 
-/* Settings Panel */
+.btn.link {
+    background: transparent;
+    color: var(--text-muted);
+    padding: 2px 0;
+    font-weight: normal;
+    font-size: 0.75rem;
+    text-decoration: underline;
+}
+
+.btn.link:hover {
+    color: var(--text);
+}
+
+/* --- Settings panel --- */
+
 .settings-panel {
     background: rgba(0, 0, 0, 0.5);
-    padding: 10px;
+    padding: 12px;
     border-radius: 8px;
     margin-top: 10px;
-    -webkit-app-region: no-drag;
-}
-
-.settings-panel.hidden {
-    display: none;
 }
 
 .input-group {
@@ -167,25 +327,89 @@ body {
 .input-group label {
     display: block;
     font-size: 0.75rem;
+    line-height: 1.35;
     margin-bottom: 4px;
-    color: #ccc;
+    color: #d6d6d6;
 }
 
-.input-group input[type="text"] {
+.input-group input[type="text"],
+.input-group select {
     width: 100%;
     padding: 6px;
     border-radius: 4px;
-    border: 1px solid #444;
+    border: 1px solid #555;
     background: #222;
     color: white;
     box-sizing: border-box;
+    font: inherit;
+    font-size: 0.8rem;
+}
+
+.input-group input[type="text"] {
+    font-family: Consolas, 'Cascadia Mono', Menlo, monospace;
+    user-select: text;
+}
+
+.input-group input[aria-invalid="true"] {
+    border-color: var(--red);
 }
 
 .input-group input[type="range"] {
     width: 100%;
+    margin: 2px 0;
+    accent-color: var(--orange);
 }
 
-small {
-    color: #888;
+.check-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.check-row input {
+    margin: 2px 0 0;
+    flex: none;
+    accent-color: var(--orange);
+}
+
+.check-row label {
+    margin: 0;
+    cursor: pointer;
+}
+
+.hint {
+    margin: 2px 0 0;
     font-size: 0.7rem;
+    line-height: 1.35;
+    color: var(--text-muted);
+}
+
+.field-error {
+    margin: 4px 0 0;
+    font-size: 0.72rem;
+    line-height: 1.35;
+    color: var(--red-soft);
+    overflow-wrap: anywhere;
+}
+
+.panel-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 10px;
+    font-size: 0.72rem;
+    color: var(--text-muted);
+}
+
+/* --- Minimal mode: the status pill, a problem if there is one, the buttons --- */
+
+body.minimal .title,
+body.minimal .stats,
+body.minimal .shares,
+body.minimal .detail.tone-muted {
+    display: none;
+}
+
+body.minimal .header {
+    margin-bottom: 10px;
 }
